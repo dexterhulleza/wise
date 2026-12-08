@@ -35,3 +35,9 @@ Clickable mockup: [`prototype/index.html`](prototype/index.html). Open it with `
 **Mobile QR receive / release**
 
 ![Mobile](docs/screenshots/mobile.png)
+
+## OC meeting attendance and voting app
+
+[`ocm-voting/`](ocm-voting/) is a separate, working web app for the WorldSkills ASEAN Special Edition
+1st Organizing Committee Meeting: country accounts, roll call, Approve / Abstain / Disapprove voting
+with remarks, live results and a projector view. See [`ocm-voting/README.md`](ocm-voting/README.md).

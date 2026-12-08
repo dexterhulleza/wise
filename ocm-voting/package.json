@@ -1,0 +1,13 @@
+{
+  "name": "wsasean-ocm-voting",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Attendance and voting web app for the WorldSkills ASEAN Special Edition 1st Organizing Committee Meeting",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node server.js --seed"
+  },
+  "engines": { "node": ">=18" },
+  "license": "UNLICENSED"
+}

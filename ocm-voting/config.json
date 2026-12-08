@@ -1,0 +1,29 @@
+{
+  "meeting": {
+    "title": "1st Organizing Committee Meeting",
+    "event": "WorldSkills ASEAN Special Edition",
+    "date": "",
+    "venue": ""
+  },
+  "countries": [
+    { "code": "BN", "name": "Brunei Darussalam" },
+    { "code": "KH", "name": "Cambodia" },
+    { "code": "ID", "name": "Indonesia" },
+    { "code": "LA", "name": "Lao PDR" },
+    { "code": "MY", "name": "Malaysia" },
+    { "code": "MM", "name": "Myanmar" },
+    { "code": "PH", "name": "Philippines" },
+    { "code": "SG", "name": "Singapore" },
+    { "code": "TH", "name": "Thailand" },
+    { "code": "TL", "name": "Timor-Leste" },
+    { "code": "VN", "name": "Viet Nam" }
+  ],
+  "agenda": [
+    { "title": "Adoption of the agenda", "description": "Adopt the provisional agenda of the 1st Organizing Committee Meeting as circulated.", "choiceSet": "approve" },
+    { "title": "Welcome remarks and introduction of delegations", "description": "For information. No vote required.", "choiceSet": "none" },
+    { "title": "Terms of reference of the Organizing Committee", "description": "Accept the draft terms of reference, including membership, roles and decision rules.", "choiceSet": "accept" },
+    { "title": "Host city, venue and competition dates", "description": "Approve the proposed host city, venue and competition dates of the Special Edition.", "choiceSet": "approve" },
+    { "title": "List of skill competitions", "description": "Approve the proposed list of skills to be contested.", "choiceSet": "approve" },
+    { "title": "Competition rules and technical description template", "description": "Accept the competition rules and the template for technical descriptions.", "choiceSet": "accept" }
+  ]
+}
