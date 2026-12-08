@@ -26,6 +26,20 @@ const CHOICE_SETS = {
   none: { label: 'For information (no vote)', options: {} },
 };
 const DECISIONS = ['', 'approved', 'not_approved', 'deferred', 'noted'];
+// What country screens show. The Secretariat changes these during the meeting.
+const DEFAULT_SETTINGS = {
+  showAgenda: false,      // full agenda list on country screens (otherwise only the item in hand)
+  results: 'closed',      // when countries see a tally: 'closed' | 'decided' | 'hidden'
+  showBreakdown: false,   // country-by-country votes and remarks, once results are shown
+  showProgress: true,     // "7 of 9 have voted" while voting is open
+  allowChange: true,      // a country may change its vote until voting closes
+};
+const REMARKS_RULES = ['optional', 'required_dissent', 'off'];
+function normalize() {
+  db.meeting.settings = { ...DEFAULT_SETTINGS, ...(db.meeting.settings || {}) };
+  if (typeof db.meeting.notice !== 'string') db.meeting.notice = '';
+  for (const a of db.agenda) if (!REMARKS_RULES.includes(a.remarksRule)) a.remarksRule = 'optional';
+}
 
 /* ---------- storage ---------- */
 
@@ -70,10 +84,12 @@ function seed() {
     agenda: cfg.agenda.map(a => ({
       id: newId(), title: a.title, description: a.description || '',
       choiceSet: CHOICE_SETS[a.choiceSet] ? a.choiceSet : 'approve',
+      remarksRule: REMARKS_RULES.includes(a.remarksRule) ? a.remarksRule : 'optional',
       status: 'pending', openedAt: null, closedAt: null, decision: '', votes: {},
     })),
     log: [],
   };
+  normalize();
   fs.mkdirSync(DATA_DIR, { recursive: true });
   save();
   fs.writeFileSync(CRED_FILE, `Accounts created ${new Date().toISOString()}\nusername     password         account\n${creds.join('\n')}\n`, { mode: 0o600 });
@@ -83,6 +99,7 @@ function seed() {
 function load() {
   if (!fs.existsSync(DB_FILE)) return seed();
   db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  normalize();
 }
 
 let saveTimer = null;
@@ -154,30 +171,62 @@ function indicative(t) {
   return 'tied';
 }
 
+function resultsVisible(a, settings) {
+  if (a.status !== 'closed' || a.choiceSet === 'none') return false;
+  return settings.results === 'closed' || (settings.results === 'decided' && !!a.decision);
+}
+
 function stateFor(user) {
   const isAdmin = user.role === 'admin';
   const present = db.countries.filter(c => c.present).length;
   const total = db.countries.length;
   const quorum = Math.floor(total / 2) + 1;
+  const settings = db.meeting.settings;
+  const meeting = { ...db.meeting, present, total, quorum, quorumMet: present >= quorum };
+  const base = { version, me: { username: user.username, role: user.role, country: user.country, display: user.display }, choiceSets: CHOICE_SETS };
+
+  if (isAdmin) {
+    return {
+      ...base, meeting, countries: db.countries,
+      agenda: db.agenda.map((a, i) => {
+        const t = tally(a);
+        return { id: a.id, no: i + 1, title: a.title, description: a.description, choiceSet: a.choiceSet, remarksRule: a.remarksRule,
+          status: a.status, openedAt: a.openedAt, closedAt: a.closedAt, decision: a.decision,
+          voted: Object.keys(a.votes).length, tally: t, indicative: indicative(t), votes: a.votes, myVote: null };
+      }),
+    };
+  }
+
+  // Country view: the server sends only what the Secretariat's settings allow,
+  // so nothing hidden can be read from the browser either.
+  const open = db.agenda.find(a => a.status === 'open') || null;
+  const lastClosed = open ? null : db.agenda.filter(a => a.status === 'closed' && a.closedAt).sort((x, y) => y.closedAt.localeCompare(x.closedAt))[0] || null;
+  const me = db.countries.find(c => c.code === user.country);
+  const agenda = [];
+  db.agenda.forEach((a, i) => {
+    const myVote = a.votes[user.country] || null;
+    if (!(settings.showAgenda || a === open || a === lastClosed || myVote)) return;
+    const showRes = resultsVisible(a, settings);
+    const t = showRes ? tally(a) : null;
+    const decisionVisible = settings.results !== 'hidden' || a.choiceSet === 'none';
+    agenda.push({
+      id: a.id, no: i + 1, title: a.title, description: a.description, choiceSet: a.choiceSet, remarksRule: a.remarksRule,
+      status: a.status, openedAt: a.openedAt, closedAt: a.closedAt,
+      decision: decisionVisible || showRes ? a.decision : '',
+      voted: (a.status === 'open' && settings.showProgress) || showRes ? Object.keys(a.votes).length : null,
+      tally: t, indicative: t ? indicative(t) : null,
+      votes: showRes && settings.showBreakdown ? a.votes : null,
+      myVote,
+    });
+  });
   return {
-    version,
-    me: { username: user.username, role: user.role, country: user.country, display: user.display },
-    meeting: { ...db.meeting, present, total, quorum, quorumMet: present >= quorum },
-    choiceSets: CHOICE_SETS,
-    countries: db.countries,
-    agenda: db.agenda.map((a, i) => {
-      const showDetail = isAdmin || a.status === 'closed';
-      const t = tally(a);
-      return {
-        id: a.id, no: i + 1, title: a.title, description: a.description, choiceSet: a.choiceSet,
-        status: a.status, openedAt: a.openedAt, closedAt: a.closedAt, decision: a.decision,
-        voted: Object.keys(a.votes).length,
-        tally: showDetail ? t : null,
-        indicative: showDetail ? indicative(t) : null,
-        votes: showDetail ? a.votes : null,
-        myVote: user.country ? a.votes[user.country] || null : null,
-      };
-    }),
+    ...base,
+    meeting: { title: meeting.title, event: meeting.event, date: meeting.date, venue: meeting.venue, attendanceOpen: meeting.attendanceOpen,
+      notice: meeting.notice, settings, present, total, quorum, quorumMet: meeting.quorumMet, agendaCount: db.agenda.length },
+    countries: settings.showBreakdown ? db.countries.map(c => ({ code: c.code, name: c.name, present: c.present })) : [{ ...me }],
+    myCountry: { ...me },
+    focus: { openId: open ? open.id : null, lastClosedId: lastClosed ? lastClosed.id : null },
+    agenda,
   };
 }
 
@@ -304,7 +353,10 @@ async function api(req, res, pathname) {
     const body = await readBody(req);
     if (!['yes', 'abstain', 'no'].includes(body.choice)) return fail(res, 400, 'Choose one option.');
     const first = !item.votes[user.country];
-    item.votes[user.country] = { choice: body.choice, remarks: clean(body.remarks, 1000), at: new Date().toISOString(), by: c.delegate || user.display };
+    if (!first && !db.meeting.settings.allowChange) return fail(res, 409, 'Your vote is already recorded. Changes are not allowed for this meeting.');
+    let remarks = item.remarksRule === 'off' ? '' : clean(body.remarks, 1000);
+    if (item.remarksRule === 'required_dissent' && body.choice !== 'yes' && !remarks) return fail(res, 400, 'Please give a reason in the remarks.');
+    item.votes[user.country] = { choice: body.choice, remarks, at: new Date().toISOString(), by: c.delegate || user.display };
     changed(user.username, `${first ? 'voted' : 'changed vote'} on item ${db.agenda.indexOf(item) + 1}`);
     return send(res, 200, { ok: true });
   }
@@ -318,6 +370,11 @@ async function api(req, res, pathname) {
     return send(res, 200, exportCsv(), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="ocm-votes.csv"' });
   }
   if (sub === '/log' && method === 'GET') return send(res, 200, db.log.slice(-300).reverse());
+  if ((m = sub.match(/^\/preview\/([A-Z]{2})$/)) && method === 'GET') {
+    const u = Object.values(db.users).find(x => x.country === m[1]);
+    if (!u) return fail(res, 404, 'Country not found.');
+    return send(res, 200, stateFor(u));
+  }
   if (sub === '/users' && method === 'GET') {
     return send(res, 200, Object.values(db.users).map(u => ({ username: u.username, role: u.role, country: u.country, display: u.display })));
   }
@@ -328,6 +385,12 @@ async function api(req, res, pathname) {
   if (sub === '/meeting') {
     for (const k of ['title', 'event', 'date', 'venue']) if (k in body) db.meeting[k] = clean(body[k], 160);
     if ('attendanceOpen' in body) db.meeting.attendanceOpen = !!body.attendanceOpen;
+    if ('notice' in body) db.meeting.notice = clean(body.notice, 300);
+    if (body.settings && typeof body.settings === 'object') {
+      const st = db.meeting.settings, b = body.settings;
+      for (const k of ['showAgenda', 'showBreakdown', 'showProgress', 'allowChange']) if (k in b) st[k] = !!b[k];
+      if (['closed', 'decided', 'hidden'].includes(b.results)) st.results = b.results;
+    }
     changed(user.username, 'updated meeting settings');
     return send(res, 200, { ok: true });
   }
@@ -349,7 +412,7 @@ async function api(req, res, pathname) {
   if (sub === '/agenda' && method === 'POST') {
     const title = clean(body.title, 200);
     if (!title) return fail(res, 400, 'Enter a title.');
-    db.agenda.push({ id: newId(), title, description: clean(body.description, 2000), choiceSet: CHOICE_SETS[body.choiceSet] ? body.choiceSet : 'approve', status: 'pending', openedAt: null, closedAt: null, decision: '', votes: {} });
+    db.agenda.push({ id: newId(), title, description: clean(body.description, 2000), choiceSet: CHOICE_SETS[body.choiceSet] ? body.choiceSet : 'approve', remarksRule: REMARKS_RULES.includes(body.remarksRule) ? body.remarksRule : 'optional', status: 'pending', openedAt: null, closedAt: null, decision: '', votes: {} });
     changed(user.username, `added agenda item "${title}"`);
     return send(res, 200, { ok: true });
   }
@@ -365,6 +428,7 @@ async function api(req, res, pathname) {
         if (Object.keys(item.votes).length && body.choiceSet !== item.choiceSet) return fail(res, 409, 'Votes have been cast; the choices can no longer change.');
         item.choiceSet = body.choiceSet;
       }
+      if (REMARKS_RULES.includes(body.remarksRule)) item.remarksRule = body.remarksRule;
       changed(user.username, `edited item ${idx + 1}`);
       return send(res, 200, { ok: true });
     }
