@@ -1,7 +1,6 @@
 # Proposal: a country screen that shows only what is needed now
 
-**Status:** proposal for approval. The screens below are built and working on the
-branch but are not committed yet.
+**Status:** approved with the default settings below, and implemented.
 
 ## The problem
 

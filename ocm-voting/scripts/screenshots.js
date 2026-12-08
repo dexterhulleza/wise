@@ -40,12 +40,6 @@ fs.mkdirSync(OUT, { recursive: true });
   const present = { bn: 'Head of Delegation', kh: 'Head of Delegation', id: 'Official Delegate', la: 'Head of Delegation', my: 'Official Delegate', ph: 'Official Delegate', sg: 'Head of Delegation', th: 'Official Delegate', vn: 'Head of Delegation' };
   for (const [u, name] of Object.entries(present)) await post(u, '/api/attendance/checkin', { delegate: name });
 
-  const tl = await (await as('tl')).newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
-  await tl.goto('/');
-  await tl.waitForSelector('#delegate');
-  await tl.fill('#delegate', 'Head of Delegation');
-  await shot('02-delegate-attendance', tl);
-
   // 3. Item 1 voted and decided, item 2 noted, item 3 open
   let s = await state();
   const [i1, i2, i3] = s.agenda;
@@ -60,29 +54,15 @@ fs.mkdirSync(OUT, { recursive: true });
   const v3 = { bn: ['yes', ''], id: ['yes', 'Supports the draft as circulated.'], my: ['yes', ''], sg: ['abstain', 'Requests the quorum clause be reviewed before final adoption.'], th: ['no', 'Membership section should include observer status for partners.'], vn: ['yes', ''] };
   for (const [u, [choice, remarks]] of Object.entries(v3)) await post(u, `/api/agenda/${i3.id}/vote`, { choice, remarks });
 
-  // Philippines representative about to vote, desktop
+  // Philippines representative votes on a desktop
   const ph = await (await as('ph')).newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
   await ph.goto('/');
   await ph.waitForSelector('.choice');
   await ph.click('.choice.yes');
   await ph.fill(`#rem-${i3.id}`, 'Accept, subject to editorial corrections to be sent to the Secretariat.');
-  await shot('03-delegate-voting', ph);
+  await shot('02-country-voting-desktop', ph);
   await ph.click('[data-act=vote]');
-  await ph.waitForSelector('.voted-note >> text=Vote recorded');
-  await ph.click(`[data-act=toggle][data-id="${i1.id}"]`);
-  await shot('04-delegate-voted-and-results', ph);
-
-  // Phone
-  const phone = await (await as('ph', 'iPhone 13')).newPage();
-  await phone.goto('/');
-  await phone.waitForSelector('.choice');
-  await phone.evaluate(() => document.querySelector('.item.is-open').scrollIntoView());
-  await phone.waitForTimeout(300);
-  await phone.screenshot({ path: path.join(OUT, '05-mobile-voting.png') });
-  console.log('saved 05-mobile-voting');
-  await phone.evaluate(() => window.scrollTo(0, 0));
-  await phone.waitForTimeout(200);
-  await phone.screenshot({ path: path.join(OUT, '05b-mobile-home.png') });
+  await ph.waitForSelector('.ballot');
 
   // Secretariat views
   const admin = await (await as('secretariat')).newPage({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2 });
@@ -103,6 +83,21 @@ fs.mkdirSync(OUT, { recursive: true });
   await admin.waitForSelector('.tbl');
   await admin.click(`[data-act=toggle][data-id="${i1.id}"]`);
   await shot('08-secretariat-results', admin);
+
+  // Setup tab, and an item with custom button labels
+  await post('secretariat', '/api/admin/agenda', { title: 'Sample item with custom labels', description: 'Example of an item whose buttons read Support / No position / Object.', choiceSet: 'approve', labels: { yes: 'Support', abstain: 'No position', no: 'Object' } });
+  await admin.goto('/#setup');
+  await admin.waitForSelector('form[data-form=meeting]');
+  await shot('04-secretariat-setup', admin);
+  await admin.goto('/#agenda');
+  await admin.waitForSelector('.aitem');
+  const custom = (await state()).agenda.find(a => a.title.startsWith('Sample item'));
+  await admin.click(`[data-act=edit-item][data-id="${custom.id}"]`);
+  await admin.waitForSelector('.modal');
+  await admin.waitForTimeout(300);
+  await admin.locator('.modal').screenshot({ path: path.join(OUT, '05-item-custom-labels.png') });
+  console.log('saved 05-item-custom-labels');
+  await post('secretariat', `/api/admin/agenda/${custom.id}`, undefined, 'delete');
 
   const proj = await (await as('secretariat')).newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });
   await proj.goto('/#display');

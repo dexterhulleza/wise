@@ -24,7 +24,7 @@ const REMARKS = { optional: 'Optional', required_dissent: 'Required when abstain
 /* ---------- helpers ---------- */
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const time = iso => iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-const opts = item => S.choiceSets[item.choiceSet].options;
+const opts = item => item.options;
 const country = code => S.countries.find(c => c.code === code);
 const isAdmin = () => S && S.me.role === 'admin';
 const pct = (n, d) => d ? Math.round((n / d) * 100) : 0;
@@ -281,13 +281,13 @@ function cardWelcome() {
 }
 
 /* ---------- secretariat ---------- */
-const TABS = [['attendance', 'Attendance'], ['agenda', 'Agenda & voting'], ['country', 'Country screen'], ['results', 'Results'], ['accounts', 'Accounts']];
+const TABS = [['attendance', 'Attendance'], ['agenda', 'Agenda & voting'], ['country', 'Country screen'], ['results', 'Results'], ['setup', 'Setup']];
 function viewAdmin(hash) {
   const tab = TABS.some(t => t[0] === hash) ? hash : 'attendance';
   const counts = { attendance: `${S.meeting.present}/${S.meeting.total}`, agenda: S.agenda.length };
   return `${stats()}<nav class="tabs">${TABS.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-act="tab" data-tab="${k}">${l}${counts[k] != null ? `<span class="count">${counts[k]}</span>` : ''}</button>`).join('')}
     <span class="spacer"></span><button data-act="display">Projector view ↗</button></nav>
-    ${{ attendance: adminAttendance, agenda: adminAgenda, country: adminCountryScreen, results: adminResults, accounts: adminAccounts }[tab]()}`;
+    ${{ attendance: adminAttendance, agenda: adminAgenda, country: adminCountryScreen, results: adminResults, setup: adminSetup }[tab]()}`;
 }
 
 function adminAttendance() {
@@ -342,7 +342,7 @@ function adminAgenda() {
       <div class="aitem"><div class="num" style="${a.status === 'open' ? 'background:#16a34a;color:#fff' : ''}">${a.no}</div>
         <div style="min-width:0"><div class="row"><h3 style="font-size:16px">${esc(a.title)}</h3>${statusChip(a)}</div>
           <div class="small muted" style="margin-top:3px">${esc(a.description)}</div>
-          <div class="tiny muted" style="margin-top:4px">Choices: ${esc(S.choiceSets[a.choiceSet].label)}${a.choiceSet !== 'none' ? ` · Remarks: ${REMARKS[a.remarksRule].toLowerCase()}` : ''}${a.openedAt ? ` · opened ${time(a.openedAt)}` : ''}${a.closedAt ? ` · closed ${time(a.closedAt)}` : ''}</div></div>
+          <div class="tiny muted" style="margin-top:4px">Choices: ${a.choiceSet === 'none' ? 'for information (no vote)' : esc(Object.values(a.options).join(' / '))}${a.choiceSet !== 'none' ? ` · Remarks: ${REMARKS[a.remarksRule].toLowerCase()}` : ''}${a.openedAt ? ` · opened ${time(a.openedAt)}` : ''}${a.closedAt ? ` · closed ${time(a.closedAt)}` : ''}</div></div>
         <div class="ctl">${ctl}</div></div>${live}</div>`;
   }).join('');
   return `<div class="row" style="margin-bottom:12px"><p class="small muted" style="margin:0;flex:1;min-width:240px">Open one item at a time. Opening an item closes any other item that is open for voting. Representatives can change their vote until you close it.</p>
@@ -363,15 +363,40 @@ function adminResults() {
     <div class="scroll-x"><table class="tbl"><thead><tr><th>#</th><th>Agenda item</th><th>Status</th><th>For</th><th>Abst.</th><th>Against</th><th style="min-width:130px">Split</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
-function adminAccounts() {
-  if (!ui.users) { api('/api/admin/users').then(u => { ui.users = u; render(); }).catch(() => {}); return '<div class="card muted">Loading accounts…</div>'; }
-  return `<div class="card"><h2>Accounts</h2><p class="small muted" style="margin:4px 0 12px">One account per country representative. Resetting a password signs that account out and shows a new password once; pass it to the representative privately.</p>
-    <div class="scroll-x"><table class="tbl"><thead><tr><th>Username</th><th>Account</th><th>Role</th><th></th></tr></thead><tbody>
-    ${ui.users.map(u => `<tr><td><code>${esc(u.username)}</code></td><td>${u.country ? `<span class="cc">${u.country}</span> ` : ''}${esc(u.display)}</td><td>${u.role === 'admin' ? 'Secretariat' : 'Country representative'}</td>
-      <td style="text-align:right"><button class="btn sm" data-act="reset-pw" data-user="${esc(u.username)}">Reset password</button></td></tr>`).join('')}
-    </tbody></table></div></div>`;
+function adminSetup() {
+  const m = S.meeting;
+  const rows = S.countries.map(c => `<tr>
+      <td><span class="cc">${c.code}</span></td>
+      <td><b>${esc(c.name)}</b></td><td><code>${c.code.toLowerCase()}</code></td>
+      <td style="text-align:right;white-space:nowrap"><button class="btn sm" data-act="rename-country" data-code="${c.code}">Rename</button>
+        <button class="btn sm" data-act="reset-pw" data-user="${c.code.toLowerCase()}">Reset password</button>
+        <button class="icon-btn" title="Remove ${esc(c.name)}" data-act="remove-country" data-code="${c.code}">🗑</button></td></tr>`).join('');
+  return `<div class="grid2" style="align-items:start">
+    <div class="card"><h2>Meeting details</h2><p class="small muted" style="margin:4px 0 12px">Shown on the sign-in page, every screen header and the projector. Changes appear everywhere at once.</p>
+      <form data-form="meeting" class="stack" style="gap:10px">
+        <div><label class="f" for="m-title">Meeting title</label><input class="input" id="m-title" name="title" value="${esc(m.title)}" maxlength="160" required></div>
+        <div><label class="f" for="m-event">Event</label><input class="input" id="m-event" name="event" value="${esc(m.event)}" maxlength="160"></div>
+        <div class="row" style="align-items:flex-start"><div style="flex:1;min-width:160px"><label class="f" for="m-date">Date</label><input class="input" id="m-date" name="date" value="${esc(m.date)}" maxlength="160" placeholder="e.g. 15 January 2027"></div>
+          <div style="flex:1;min-width:160px"><label class="f" for="m-venue">Venue</label><input class="input" id="m-venue" name="venue" value="${esc(m.venue)}" maxlength="160" placeholder="City or online"></div></div>
+        <div class="row" style="justify-content:flex-end"><button class="btn primary" type="submit">Save details</button></div></form></div>
+    <div class="card"><h2>Add a country</h2><p class="small muted" style="margin:4px 0 12px">Creates the country and its account. The username is the code in lower case; the password is shown once.</p>
+      <form data-form="add-country" class="row" style="align-items:flex-end">
+        <div style="width:90px"><label class="f" for="c-code">Code</label><input class="input" id="c-code" name="code" maxlength="2" placeholder="PH" required style="text-transform:uppercase"></div>
+        <div style="flex:1;min-width:160px"><label class="f" for="c-name">Name</label><input class="input" id="c-name" name="name" maxlength="80" placeholder="Philippines" required></div>
+        <button class="btn primary" type="submit">Add</button></form></div>
+  </div>
+  <div class="card" style="margin-top:14px"><div class="row"><h2>Countries and accounts</h2><span class="count chip">${S.countries.length}</span><span class="spacer"></span>
+      <span class="small muted">Secretariat account: <code>${esc(S.me.username)}</code></span><button class="btn sm" data-act="password">Change my password</button></div>
+    <p class="small muted" style="margin:6px 0 10px">One account per country representative. Resetting a password signs that account out and shows a new one once; pass it on privately. A country that has voted cannot be removed.</p>
+    <div class="scroll-x"><table class="tbl"><thead><tr><th>Code</th><th>Country</th><th>Username</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
+function showPassword(user, pw, title) {
+  ui.modal = `<h2>${title || 'New password for'} <code>${esc(user)}</code></h2><p class="muted small">Shown once. Pass it to the representative privately.</p>
+    <div style="font:700 26px ui-monospace,monospace;background:var(--soft);padding:14px;border-radius:10px;text-align:center;letter-spacing:1px">${esc(pw)}</div>
+    <div class="row" style="margin-top:18px;justify-content:flex-end"><button class="btn primary" data-act="close-modal">Done</button></div>`;
+  render();
+}
 
 /* ---------- Secretariat: what country screens show ---------- */
 async function loadPreview() {
@@ -425,11 +450,12 @@ function adminCountryScreen() {
 
 /* A country is alerted when a new item opens for it. */
 function alertIfNewItem() {
+  if (S && isAdmin()) document.title = `${S.meeting.title} · ${S.meeting.event}`;
   if (!S || isAdmin()) return;
   const id = S.focus.openId;
   const a = S.agenda.find(x => x.id === id);
   const needsVote = a && a.choiceSet !== 'none' && S.myCountry.present && !a.myVote;
-  document.title = needsVote ? `● Vote now: item ${a.no}` : 'WorldSkills ASEAN Special Edition · 1st OC Meeting';
+  document.title = needsVote ? `● Vote now: item ${a.no}` : `${S.meeting.title} · ${S.meeting.event}`;
   if (ui.lastOpen !== undefined && id && id !== ui.lastOpen && needsVote) {
     try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch {}
     try {
@@ -469,14 +495,18 @@ function viewDisplay() {
 }
 
 /* ---------- login ---------- */
-function showLogin() {
+let publicMeeting = null;
+async function showLogin() {
   S = null;
   if (es) { es.close(); es = null; }
+  if (!publicMeeting) { try { publicMeeting = await api('/api/public/meeting'); } catch { publicMeeting = { title: 'Committee meeting', event: '', countries: [] }; } }
+  const pm = publicMeeting;
+  document.title = pm.event ? `${pm.title} · ${pm.event}` : pm.title;
   $app.innerHTML = `<div class="login">
-    <section class="hero"><div><div class="eyebrow">WorldSkills ASEAN Special Edition</div>
-      <h1>1st Organizing Committee Meeting</h1>
+    <section class="hero"><div><div class="eyebrow">${esc(pm.event)}</div>
+      <h1>${esc(pm.title)}</h1>${pm.date || pm.venue ? `<p style="margin-bottom:12px;font-weight:600">${esc([pm.date, pm.venue].filter(Boolean).join(' · '))}</p>` : ''}
       <p>Attendance and voting for country representatives. Sign in with the account issued to your delegation.</p></div>
-      <div class="codes">${['BN', 'KH', 'ID', 'LA', 'MY', 'MM', 'PH', 'SG', 'TH', 'TL', 'VN'].map(c => `<span>${c}</span>`).join('')}</div></section>
+      <div class="codes">${pm.countries.map(c => `<span>${esc(c)}</span>`).join('')}</div></section>
     <section class="form"><form data-form="login" autocomplete="on">
       <h2>Sign in</h2><p class="muted small" style="margin:0 0 20px">Use your country code as the username, e.g. <code>ph</code>.</p>
       <label class="f" for="u">Username</label><input class="input" id="u" name="username" autocomplete="username" autocapitalize="none" required>
@@ -494,6 +524,8 @@ function itemModal(a) {
     <label class="f" for="it-title">Title</label><input class="input" id="it-title" name="title" value="${esc(a ? a.title : '')}" required maxlength="200">
     <label class="f" for="it-desc" style="margin-top:12px">Description / proposed resolution</label><textarea id="it-desc" name="description" maxlength="2000">${esc(a ? a.description : '')}</textarea>
     <label class="f" for="it-cs" style="margin-top:12px">Choices</label><select id="it-cs" name="choiceSet" ${a && a.voted ? 'disabled' : ''}>${Object.entries(S.choiceSets).map(([k, v]) => `<option value="${k}" ${cs === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>
+    <div id="it-labels" ${cs === 'none' ? 'class="hidden"' : ''}><label class="f" style="margin-top:12px">Button labels <span class="muted" style="font-weight:400">(optional: leave blank for the defaults)</span></label>
+      <div class="row" style="gap:8px">${ORDER.map(k => `<input class="input" style="flex:1;min-width:120px" name="label_${k}" maxlength="40" value="${esc(a && a.labels && a.labels[k] || '')}" placeholder="${esc(S.choiceSets[cs === 'none' ? 'approve' : cs].options[k])}" ${a && a.voted ? 'disabled' : ''}>`).join('')}</div></div>
     <label class="f" for="it-rr" style="margin-top:12px">Remarks from countries</label><select id="it-rr" name="remarksRule">${Object.entries(REMARKS).map(([k, l]) => `<option value="${k}" ${(a ? a.remarksRule : 'optional') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <div class="row" style="margin-top:18px;justify-content:flex-end"><button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`;
   render();
@@ -507,7 +539,18 @@ document.addEventListener('click', e => {
   const d = t.dataset;
   switch (d.act) {
     case 'close-modal': if (e.target === t) { ui.modal = null; render(); } break;
-    case 'logout': api('/api/logout', {}).finally(() => { ui.users = null; showLogin(); }); break;
+    case 'logout': api('/api/logout', {}).finally(showLogin); break;
+    case 'rename-country': {
+      const c = country(d.code);
+      ui.modal = `<h2>Rename ${esc(c.code)}</h2><form data-form="rename-country" data-code="${c.code}"><label class="f" for="cn">Country name</label><input class="input" id="cn" name="name" value="${esc(c.name)}" maxlength="80" required>
+        <div class="row" style="margin-top:18px;justify-content:flex-end"><button type="button" class="btn" data-act="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`;
+      render(); document.getElementById('cn')?.focus(); break;
+    }
+    case 'remove-country': {
+      const c = country(d.code);
+      if (confirm(`Remove ${c.name} and its account? This cannot be undone.`)) act(() => api(`/api/admin/countries/${c.code}`, undefined, 'DELETE'), `${c.name} removed`);
+      break;
+    }
     case 'tab': location.hash = d.tab; break;
     case 'display': location.hash = 'display'; break;
     case 'print': window.print(); break;
@@ -546,12 +589,7 @@ document.addEventListener('click', e => {
     case 'delete-item': if (confirm('Delete this agenda item?')) act(() => api(`/api/admin/agenda/${d.id}`, undefined, 'DELETE'), 'Item deleted'); break;
     case 'reset-pw':
       if (!confirm(`Create a new password for ${d.user}? The old one stops working.`)) break;
-      api(`/api/admin/users/${d.user}/reset`, {}).then(r => {
-        ui.modal = `<h2>New password for <code>${esc(d.user)}</code></h2><p class="muted small">Shown once. Pass it to the representative privately.</p>
-          <div style="font:700 26px ui-monospace,monospace;background:var(--soft);padding:14px;border-radius:10px;text-align:center;letter-spacing:1px">${esc(r.password)}</div>
-          <div class="row" style="margin-top:18px;justify-content:flex-end"><button class="btn primary" data-act="close-modal">Done</button></div>`;
-        render();
-      }).catch(err => toast(err.message, true));
+      api(`/api/admin/users/${d.user}/reset`, {}).then(r => showPassword(d.user, r.password)).catch(err => toast(err.message, true));
       break;
     case 'password':
       ui.modal = `<h2>Change password</h2><form data-form="password"><label class="f" for="pw0">Current password</label><input class="input" id="pw0" name="current" type="password" autocomplete="current-password" required>
@@ -564,6 +602,11 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.setting) { act(() => api('/api/admin/meeting', { settings: { [t.dataset.setting]: t.type === 'checkbox' ? t.checked : t.value } }), 'Country screens updated'); return; }
+  if (t.id === 'it-cs') {
+    document.getElementById('it-labels').classList.toggle('hidden', t.value === 'none');
+    if (t.value !== 'none') ORDER.forEach(k => { const i = document.querySelector(`[name=label_${k}]`); if (i) i.placeholder = S.choiceSets[t.value].options[k]; });
+    return;
+  }
   if (t.id === 'preview-country') { ui.previewCode = t.value; loadPreview().then(render); return; }
   if (t.dataset.act === 'attendance-toggle') act(() => api('/api/admin/meeting', { attendanceOpen: t.checked }), t.checked ? 'Roll call opened' : 'Roll call closed');
   if (t.dataset.act === 'decision') act(() => api(`/api/admin/agenda/${t.dataset.id}/decision`, { decision: t.value }), 'Decision recorded');
@@ -587,14 +630,16 @@ document.addEventListener('submit', async e => {
   const v = Object.fromEntries(new FormData(f));
   const kind = f.dataset.form;
   if (kind === 'login') {
-    try { await api('/api/login', { username: v.username, password: v.password }); ui.loginError = ''; start(); }
-    catch (err) { ui.loginError = err.message; showLogin(); document.getElementById('u').value = v.username; document.getElementById('p').focus(); }
+    try { await api('/api/login', { username: v.username, password: v.password }); ui.loginError = ''; publicMeeting = null; start(); }
+    catch (err) { ui.loginError = err.message; await showLogin(); document.getElementById('u').value = v.username; document.getElementById('p').focus(); }
     return;
   }
   if (kind === 'checkin') return act(() => api('/api/attendance/checkin', { delegate: v.delegate }), 'Attendance confirmed');
   const done = () => { ui.modal = null; };
   if (kind === 'item') {
     const id = f.dataset.id;
+    if ('label_yes' in v) v.labels = { yes: v.label_yes, abstain: v.label_abstain, no: v.label_no };
+    delete v.label_yes; delete v.label_abstain; delete v.label_no;
     return act(async () => { id ? await api(`/api/admin/agenda/${id}`, v, 'PUT') : await api('/api/admin/agenda', v); done(); }, 'Agenda saved');
   }
   if (kind === 'delegate') {
@@ -602,6 +647,13 @@ document.addEventListener('submit', async e => {
     return act(async () => { await api(`/api/admin/attendance/${c.code}`, { present: c.present, delegate: v.delegate }); done(); }, 'Saved');
   }
   if (kind === 'notice') return act(() => api('/api/admin/meeting', { notice: v.notice }), v.notice ? 'Notice sent' : 'Notice cleared');
+  if (kind === 'meeting') return act(() => api('/api/admin/meeting', v), 'Meeting details saved');
+  if (kind === 'add-country') {
+    try { const r = await api('/api/admin/countries', v); await refresh(); showPassword(r.username, r.password, 'Account created:'); }
+    catch (err) { toast(err.message, true); }
+    return;
+  }
+  if (kind === 'rename-country') return act(async () => { await api(`/api/admin/countries/${f.dataset.code}`, v, 'PUT'); done(); }, 'Renamed');
   if (kind === 'password') return act(async () => { await api('/api/password', v); done(); }, 'Password changed');
 });
 

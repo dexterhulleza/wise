@@ -35,6 +35,18 @@ const DEFAULT_SETTINGS = {
   allowChange: true,      // a country may change its vote until voting closes
 };
 const REMARKS_RULES = ['optional', 'required_dissent', 'off'];
+// The three choices of an item: its choice set, with any custom labels set by the Secretariat.
+function optionsOf(a) {
+  if (a.choiceSet === 'none') return {};
+  const base = CHOICE_SETS[a.choiceSet].options, l = a.labels || {};
+  return { yes: l.yes || base.yes, abstain: l.abstain || base.abstain, no: l.no || base.no };
+}
+function cleanLabels(v) {
+  if (!v || typeof v !== 'object') return null;
+  const out = {};
+  for (const k of ['yes', 'abstain', 'no']) { const t = clean(v[k], 40); if (t) out[k] = t; }
+  return Object.keys(out).length ? out : null;
+}
 function normalize() {
   db.meeting.settings = { ...DEFAULT_SETTINGS, ...(db.meeting.settings || {}) };
   if (typeof db.meeting.notice !== 'string') db.meeting.notice = '';
@@ -190,7 +202,7 @@ function stateFor(user) {
       ...base, meeting, countries: db.countries,
       agenda: db.agenda.map((a, i) => {
         const t = tally(a);
-        return { id: a.id, no: i + 1, title: a.title, description: a.description, choiceSet: a.choiceSet, remarksRule: a.remarksRule,
+        return { id: a.id, no: i + 1, title: a.title, description: a.description, choiceSet: a.choiceSet, remarksRule: a.remarksRule, options: optionsOf(a), labels: a.labels || null,
           status: a.status, openedAt: a.openedAt, closedAt: a.closedAt, decision: a.decision,
           voted: Object.keys(a.votes).length, tally: t, indicative: indicative(t), votes: a.votes, myVote: null };
       }),
@@ -210,7 +222,7 @@ function stateFor(user) {
     const t = showRes ? tally(a) : null;
     const decisionVisible = settings.results !== 'hidden' || a.choiceSet === 'none';
     agenda.push({
-      id: a.id, no: i + 1, title: a.title, description: a.description, choiceSet: a.choiceSet, remarksRule: a.remarksRule,
+      id: a.id, no: i + 1, title: a.title, description: a.description, choiceSet: a.choiceSet, remarksRule: a.remarksRule, options: optionsOf(a),
       status: a.status, openedAt: a.openedAt, closedAt: a.closedAt,
       decision: decisionVisible || showRes ? a.decision : '',
       voted: (a.status === 'open' && settings.showProgress) || showRes ? Object.keys(a.votes).length : null,
@@ -276,7 +288,7 @@ function csvCell(v) { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s
 function exportCsv() {
   const rows = [['Item', 'Agenda', 'Status', 'Decision', 'Country', 'Attendance', 'Vote', 'Remarks', 'Voted at']];
   db.agenda.forEach((a, i) => {
-    const opts = CHOICE_SETS[a.choiceSet].options;
+    const opts = optionsOf(a);
     for (const c of db.countries) {
       const v = a.votes[c.code];
       rows.push([i + 1, a.title, a.status, a.decision, c.name, c.present ? 'Present' : 'Absent',
@@ -301,6 +313,11 @@ async function api(req, res, pathname) {
     const token = crypto.randomBytes(24).toString('hex');
     sessions.set(token, { username: u.username, expires: Date.now() + SESSION_HOURS * 3600e3 });
     return send(res, 200, { ok: true }, { 'Set-Cookie': `ocm=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_HOURS * 3600}` });
+  }
+
+  if (pathname === '/api/public/meeting' && method === 'GET') {
+    const m = db.meeting;
+    return send(res, 200, { title: m.title, event: m.event, date: m.date, venue: m.venue, countries: db.countries.map(c => c.code) });
   }
 
   const user = currentUser(req);
@@ -412,7 +429,7 @@ async function api(req, res, pathname) {
   if (sub === '/agenda' && method === 'POST') {
     const title = clean(body.title, 200);
     if (!title) return fail(res, 400, 'Enter a title.');
-    db.agenda.push({ id: newId(), title, description: clean(body.description, 2000), choiceSet: CHOICE_SETS[body.choiceSet] ? body.choiceSet : 'approve', remarksRule: REMARKS_RULES.includes(body.remarksRule) ? body.remarksRule : 'optional', status: 'pending', openedAt: null, closedAt: null, decision: '', votes: {} });
+    db.agenda.push({ id: newId(), title, description: clean(body.description, 2000), choiceSet: CHOICE_SETS[body.choiceSet] ? body.choiceSet : 'approve', remarksRule: REMARKS_RULES.includes(body.remarksRule) ? body.remarksRule : 'optional', labels: cleanLabels(body.labels), status: 'pending', openedAt: null, closedAt: null, decision: '', votes: {} });
     changed(user.username, `added agenda item "${title}"`);
     return send(res, 200, { ok: true });
   }
@@ -429,6 +446,11 @@ async function api(req, res, pathname) {
         item.choiceSet = body.choiceSet;
       }
       if (REMARKS_RULES.includes(body.remarksRule)) item.remarksRule = body.remarksRule;
+      if ('labels' in body) {
+        const next = cleanLabels(body.labels);
+        if (Object.keys(item.votes).length && JSON.stringify(next) !== JSON.stringify(item.labels || null)) return fail(res, 409, 'Votes have been cast; the choices can no longer change.');
+        item.labels = next;
+      }
       changed(user.username, `edited item ${idx + 1}`);
       return send(res, 200, { ok: true });
     }
@@ -462,6 +484,38 @@ async function api(req, res, pathname) {
       if (!DECISIONS.includes(body.decision)) return fail(res, 400, 'Unknown decision.');
       item.decision = body.decision;
       changed(user.username, `recorded decision on item ${idx + 1}: ${body.decision || 'cleared'}`);
+      return send(res, 200, { ok: true });
+    }
+  }
+  if (sub === '/countries' && method === 'POST') {
+    const code = clean(body.code, 3).toUpperCase(), name = clean(body.name, 80);
+    if (!/^[A-Z]{2}$/.test(code)) return fail(res, 400, 'Use a two-letter country code, e.g. PH.');
+    if (!name) return fail(res, 400, 'Enter the country name.');
+    if (db.countries.some(c => c.code === code) || db.users[code.toLowerCase()]) return fail(res, 409, `${code} already exists.`);
+    db.countries.push({ code, name, present: false, delegate: '', checkedInAt: null, markedBy: null });
+    db.countries.sort((a, b) => a.name.localeCompare(b.name));
+    const pw = randomPassword();
+    db.users[code.toLowerCase()] = { username: code.toLowerCase(), role: 'delegate', country: code, display: `${name} representative`, pass: hashPassword(pw) };
+    changed(user.username, `added country ${code}`);
+    return send(res, 200, { username: code.toLowerCase(), password: pw });
+  }
+  if ((m = sub.match(/^\/countries\/([A-Z]{2})$/))) {
+    const c = db.countries.find(x => x.code === m[1]);
+    if (!c) return fail(res, 404, 'Country not found.');
+    const u = db.users[c.code.toLowerCase()];
+    if (method === 'PUT') {
+      const name = clean(body.name, 80);
+      if (!name) return fail(res, 400, 'Enter the country name.');
+      c.name = name;
+      if (u) u.display = `${name} representative`;
+      changed(user.username, `renamed ${c.code} to ${name}`);
+      return send(res, 200, { ok: true });
+    }
+    if (method === 'DELETE') {
+      if (db.agenda.some(a => a.votes[c.code])) return fail(res, 409, `${c.name} has voted; it cannot be removed.`);
+      db.countries = db.countries.filter(x => x !== c);
+      if (u) { delete db.users[u.username]; for (const [t, s] of sessions) if (s.username === u.username) sessions.delete(t); }
+      changed(user.username, `removed country ${c.code}`);
       return send(res, 200, { ok: true });
     }
   }

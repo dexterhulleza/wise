@@ -298,3 +298,4 @@ textarea{resize:vertical;min-height:76px}
   .ballot .v{font-size:20px}
   .statusline .muted.small{display:none}
 }
+.grid2 > .card + .card, .cs-grid .card + .card{margin-top:0}
